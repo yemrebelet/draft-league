@@ -5727,11 +5727,11 @@ function place(t, id, slot) {
 }
 var MIN_NEED = { GK: 1, D: 4, M: 3, F: 2 };
 var WANT = { GK: 1, LB: 1, CB: 3, RB: 1, DM: 1, CM: 3, AM: 1, LW: 1, RW: 1, ST: 2 };
-function draftRule(team, settings, taken) {
+function draftRule(team, settings, taken, auto = false) {
   const left = settings.squad - team.squad.length, have = { GK: 0, D: 0, M: 0, F: 0 };
   team.squad.forEach((id) => have[GROUP[P(id).pos]]++);
   const miss = Object.keys(MIN_NEED).filter((g) => have[g] < MIN_NEED[g]), need = miss.reduce((s, g) => s + MIN_NEED[g] - have[g], 0);
-  const groups = left <= need ? miss : null, max3 = Math.max(1, team.budget - Math.max(0, left - 1) * 2);
+  const groups = auto && left <= need ? miss : null, max3 = Math.max(1, team.budget - Math.max(0, left - 1) * 2);
   let list = PLAYERS.filter((p) => !taken.has(p.id) && (!groups || groups.includes(GROUP[p.pos])));
   const ok = list.filter((p) => p.price <= max3);
   if (!ok.length && list.length) {
@@ -5958,7 +5958,7 @@ var Room = class {
     return true;
   }
   autoPick(t) {
-    const rule = draftRule(t, this.settings, this.taken), have = {};
+    const rule = draftRule(t, this.settings, this.taken, true), have = {};
     t.squad.forEach((i) => have[P(i).pos] = (have[P(i).pos] || 0) + 1);
     const share = t.budget / rule.left;
     let best = null, bs = -1e9;

@@ -47,11 +47,12 @@ function place(t, id, slot) { const l = [...t.tactic.lineup], sl = t.tactic.slot
 
 const MIN_NEED = { GK: 1, D: 4, M: 3, F: 2 };
 const WANT = { GK: 1, LB: 1, CB: 3, RB: 1, DM: 1, CM: 3, AM: 1, LW: 1, RW: 1, ST: 2 };
-export function draftRule(team, settings, taken) {
+// İnsan oyuncu için mevki zorunluluğu yok; dengeli kadro yalnızca bot ve süre dolunca yapılan otomatik seçimde aranır
+export function draftRule(team, settings, taken, auto = false) {
   const left = settings.squad - team.squad.length, have = { GK: 0, D: 0, M: 0, F: 0 };
   team.squad.forEach(id => have[GROUP[P(id).pos]]++);
   const miss = Object.keys(MIN_NEED).filter(g => have[g] < MIN_NEED[g]), need = miss.reduce((s, g) => s + MIN_NEED[g] - have[g], 0);
-  const groups = left <= need ? miss : null, max = Math.max(1, team.budget - Math.max(0, left - 1) * 2);
+  const groups = auto && left <= need ? miss : null, max = Math.max(1, team.budget - Math.max(0, left - 1) * 2);
   let list = PLAYERS.filter(p => !taken.has(p.id) && (!groups || groups.includes(GROUP[p.pos])));
   const ok = list.filter(p => p.price <= max);
   // bütçe bitti ama kadro eksik: en ucuz oyuncu bedelsiz gelir
@@ -141,7 +142,7 @@ export class Room {
     this.dirty = true; return true;
   }
   autoPick(t) {
-    const rule = draftRule(t, this.settings, this.taken), have = {}; t.squad.forEach(i => have[P(i).pos] = (have[P(i).pos] || 0) + 1);
+    const rule = draftRule(t, this.settings, this.taken, true), have = {}; t.squad.forEach(i => have[P(i).pos] = (have[P(i).pos] || 0) + 1);
     const share = t.budget / rule.left; let best = null, bs = -1e9;
     for (const id of rule.ids) { const p = P(id), miss = (WANT[p.pos] || 0) - (have[p.pos] || 0), over = p.price - share * 2.6;
       const s = p.ovr + (miss > 0 ? 9 : miss === 0 ? -4 : -14) - (over > 0 ? over * .5 : 0) - (p.pos === 'GK' && rule.left > 9 ? 7 : 0) + this.r() * 7; if (s > bs) { bs = s; best = id; } }
