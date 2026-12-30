@@ -45,6 +45,7 @@ export function bestTactic(squad) {
 export function fillLineup(t) { const l = [...t.tactic.lineup], sl = t.tactic.slots; for (;;) { let b = null, bs = -1; l.forEach((v, i) => { if (v == null) for (const id of t.squad) if (!l.includes(id)) { const q = eff(P(id), sl[i][0]) * (sl[i][0] === 'GK' ? 2 : 1); if (q > bs) { bs = q; b = [i, id]; } } }); if (!b) break; l[b[0]] = b[1]; } t.tactic = { ...t.tactic, lineup: l }; }
 function place(t, id, slot) { const l = [...t.tactic.lineup], sl = t.tactic.slots, p = P(id); let i = Number.isInteger(slot) && slot >= 0 && slot < 11 ? slot : -1; if (i < 0) { let bs = .9; sl.forEach((s, k) => { if (l[k] == null) { const f = fit(p, s[0]); if (f > bs) { bs = f; i = k; } } }); } if (i < 0) return; const old = l[i]; l[i] = id; if (old != null) { let bs = .9, j = -1; sl.forEach((s, k) => { if (l[k] == null) { const f = fit(P(old), s[0]); if (f > bs) { bs = f; j = k; } } }); if (j >= 0) l[j] = old; } t.tactic = { ...t.tactic, lineup: l }; }
 
+const DK = 300, LEAD = 2600; // bir oyun dakikası kaç motor adımı; görüntü kaç ms önceden hazır olmalı
 const MIN_NEED = { GK: 1, D: 4, M: 3, F: 2 };
 const WANT = { GK: 1, LB: 1, CB: 3, RB: 1, DM: 1, CM: 3, AM: 1, LW: 1, RW: 1, ST: 2 };
 // İnsan oyuncu için mevki zorunluluğu yok; dengeli kadro yalnızca bot ve süre dolunca yapılan otomatik seçimde aranır
@@ -106,7 +107,7 @@ export class Room {
       case 'pick': if (this.phase !== 'draft' || this.draft.order[this.draft.turn] !== id) return; if (!this.pick(t, +m.id, now, m.slot)) return this.send(id, { t: 'toast', x: 'Bu oyuncuyu şu an alamazsın.' }); break;
       case 'tactic': this.setTactic(t, m.x || {}); break;
       case 'ready': if (this.phase !== 'season' || this.live) return; t.ready = !!m.v; break;
-      case 'watch': t.watch = clampI(m.i, 0, 9, 0); { const c = this.live?.[t.watch]?.clip; if (c) this.send(id, { t: 'clip', i: t.watch, c }); } return;
+      case 'watch': t.watch = clampI(m.i, 0, 9, 0); { const w = this.live?.[t.watch]; for (const c of [w?.old, w?.clip]) if (c) this.send(id, { t: 'clip', i: t.watch, c }); } return;
       case 'say': if (now - (t.said || 0) < 1200) return; t.said = now; return this.send(null, { t: 'say', id, i: clampI(m.i, 0, 7, 0) });
       case 'again': if (!host || this.phase !== 'done') return; this.phase = 'lobby'; this.season = this.draft = null; this.teams.forEach(t => { t.squad = []; t.ready = t.bot; t.tactic = DEFAULT_TACTIC(); }); this.teams = this.teams.filter(t => t.bot || t.on); break;
       default: return;
@@ -164,47 +165,52 @@ export class Room {
     return Object.values(T).sort((a, b) => b.p - a.p || (b.af - b.ag) - (a.af - a.ag) || b.af - a.af || a.id - b.id);
   }
   startWeek(now) {
-    this.teams.forEach(fillLineup); const Tn = f => [this.T(f.h).tactic, this.T(f.a).tactic], at = now + 1500;
-    this.live = this.season.weeks[this.season.week].map((f, i) => { const m = { i, h: f.h, a: f.a, min: 0, lab: '0', sc: [0, 0], ss: [0, 0], st: 'play', events: [], subs: [0, 0], off: [], red: [], en: {}, stat: null, sim: new Sim(Tn(f), this.r), q: [], seen: 0, wi: 0, we: [], carry: [], end: at, plan: at }; m.sim.cap = 9000; this.win(m); return m; });
+    this.teams.forEach(fillLineup); const Tn = f => [this.T(f.h).tactic, this.T(f.a).tactic], at = now + 2600;
+    this.live = this.season.weeks[this.season.week].map((f, i) => { const m = { i, h: f.h, a: f.a, min: 0, lab: '0', sc: [0, 0], ss: [0, 0], st: 'play', events: [], subs: [0, 0], off: [], red: [], en: {}, stat: null, sim: new Sim(Tn(f), this.r), q: [], seen: 0, wi: 0, we: [], carry: [], end: at, plan: at }; m.sim.cap = 9000; m.hv = ['', '', '', 'yagmur', 'aksam'][Math.floor(this.r() * 5)]; if (m.hv === 'yagmur') m.sim.rain(); this.win(m); return m; });
     this.teams.forEach(t => { const k = this.live.findIndex(m => m.h === t.id || m.a === t.id); t.watch = Math.max(0, k); }); this.live.forEach(m => this.snap(m)); this.endAt = 0; this.dirty = true;
   }
   // ---- maç akışı: her yarı 5 pencere. Pencere önce tam simüle edilir, sonra yayına çevrilir (yayin.js)
   get len() { return [146, 82, 54][this.settings.speed]; }
   hs(m) { return m.sim.h2 || 0; }
-  win(m) { const last = m.wi % 5 === 4, two = m.wi > 4; if (last) m.add = Math.min(two ? 5 : 3, (two ? 2 : 1) + Math.floor((m.ss[0] + m.ss[1] + m.subs[0] + m.subs[1]) / 3 + this.r() * 1.4)); m.w = { b: this.hs(m) + (m.wi % 5 + 1) * 5400 + (last ? m.add * 600 : 0), last }; m.busy = true; }
-  half(m, n) { const h = this.hs(m), two = h && n >= h; return [two ? 45 : 0, Math.floor((n - (two ? h : 0)) / 600)]; }
+  win(m) { const last = m.wi % 5 === 4, two = m.wi > 4; if (last) m.add = Math.min(two ? 5 : 3, (two ? 2 : 1) + Math.floor((m.ss[0] + m.ss[1] + m.subs[0] + m.subs[1]) / 3 + this.r() * 1.4)); m.w = { b: this.hs(m) + (m.wi % 5 + 1) * 9 * DK + (last ? m.add * DK : 0), last }; m.busy = true; }
+  half(m, n) { const h = this.hs(m), two = h && n >= h; return [two ? 45 : 0, Math.floor((n - (two ? h : 0)) / DK)]; }
   minOf(m, n) { const [o, k] = this.half(m, n); return o + Math.min(45, k + 1); }
   label(m, n) { const [o, k] = this.half(m, n); return k < 45 ? String(o + k + 1) : `${o + 45}+${k - 44}`; }
-  snap(m) { const s = m.sim, p = s.st, tot = p.pos[0] + p.pos[1]; m.stat = { poss: tot ? Math.round(100 * p.pos[0] / tot) : 50, shots: [...p.shots], on: [...p.on], xg: p.xg.map(x => +x.toFixed(2)), pass: [0, 1].map(k => p.pass[k] ? Math.round(100 * p.ok[k] / p.pass[k]) : 0), cor: [...p.cor], foul: [...p.foul] }; s.P.forEach(q => m.en[q.id] = Math.round(q.en * 100)); }
+  snap(m) { m.stat = this.stats(m); }
+  tired(m) { m.sim.P.forEach(q => m.en[q.id] = Math.round(q.en * 100)); }
+  stats(m) { this.tired(m); const p = m.sim.st, tot = p.pos[0] + p.pos[1]; return { poss: tot ? Math.round(100 * p.pos[0] / tot) : 50, shots: [...p.shots], on: [...p.on], xg: p.xg.map(x => +x.toFixed(2)), pass: [0, 1].map(k => p.pass[k] ? Math.round(100 * p.ok[k] / p.pass[k]) : 0), cor: [...p.cor], foul: [...p.foul] }; }
   apply(m, e) { const x = { k: e.k, min: e.lab, s: e.s, sh: e.sh, as: e.as, how: e.how, gk: e.gk, v: e.v, inn: e.inn, out: e.out }; if (e.k === 'gol') { m.sc[e.s]++; x.sc = [...m.sc]; const z = i => this.season.stats[i] ??= { g: 0, a: 0 }; z(e.sh).g++; if (e.as != null) z(e.as).a++; } if (e.k === 'kirmizi') m.red.push(e.sh); m.events.push(x); }
   run(m, now) {
     while (m.q.length && now >= m.q[0].at) { m.q.shift().f(); m.ch = true; }
     if (m.done) return; const s = m.sim;
-    if (!m.busy) { if (now < m.end - 1500) return; if (m.wi === 5 && !s.h2) { s.secondHalf(); s.frames = []; m.lastF = null; m.clkN = s.h2; } this.win(m); }
-    for (let i = 0; i < 1500; i++) {
+    if (!m.busy) { if (m.wi === 5 && !s.h2) { s.secondHalf(); s.frames = []; m.lastF = null; m.clkN = s.h2; } this.win(m); }
+    // hesap, eldeki süreye yayılır: yavaş sunucuda da sonraki görüntü vaktinden önce hazır olur
+    const left = Math.max(1, (m.end - LEAD - now) / 150), need = Math.max(60, Math.ceil((m.w.b - s.n) / left)), t0 = performance.now();
+    for (let i = 0; i < need + 400; i++) {
       s.step(); while (m.seen < s.ev.length) { const e = s.ev[m.seen++]; if (e.k === 'ofsayt' || e.k === 'pen') continue; if (e.k === 'gol') m.ss[e.s]++; m.we.push(e); }
-      const min = this.minOf(m, s.n); if (min !== m.lm) { m.lm = min; this.bench(m, min); this.react(m, min); }
+      if (s.n % 60 === 0) { const min = this.minOf(m, s.n); if (min !== m.lm) { m.lm = min; this.bench(m, min); this.react(m, min); } if (i > 60 && performance.now() - t0 > 60) return; }
       if (s.n >= m.w.b && !s.shot && !s.goal) { m.busy = false; return this.build(m, now); }
+      if (i >= need) return;
     }
   }
   build(m, now) {
     const s = m.sim, w = m.w, base = this.len / 10, at = Math.max(now + 150, m.end); m.plan += (base + (w.last ? m.add * .9 : 0)) * 1000; // plan: bu pencerenin bitmesi gereken an
-    const sec = Math.min(base * 1.4, Math.max(base * .6, (m.plan - at) / 1000)), c = cut({ F: s.frames, events: m.we, sec, first: m.wi % 5 === 0, last: w.last, clk0: m.clkN ?? this.hs(m), lastF: m.lastF });
+    const sec = Math.min(base * 1.4, Math.max(base * .6, (m.plan - at) / 1000)), c = cut({ F: s.frames, events: m.we, sec, first: m.wi % 5 === 0, last: w.last, clk0: m.clkN ?? this.hs(m), lastF: m.lastF, hist: m.hist ??= [] });
     const acts = [], by = new Map(); s.acts.forEach(a => by.has(a[0]) ? by.get(a[0]).push(a) : by.set(a[0], [a])); let pv = -9; c.src.forEach((x, i) => { if (x < 0) { pv = -9; return; } if (x !== pv) for (let k = pv > 0 && x > pv && x - pv < 9 ? pv + 1 : x; k <= x; k++) (by.get(k) || []).forEach(a => acts.push([i, a[1], a[2], a[3] ?? -1])); pv = x; });
-    const h = this.hs(m), sc = N => +((h ? 2700 : 0) + (N - h) / 10).toFixed(1); m.id = (m.id || 0) + 1;
-    m.clip = { id: m.id, at, n: c.n, ids: s.P.map(p => p.id), f: b64(c.buf), w: c.spd, acts, pts: c.pts.map(p => [p[0], sc(p[1])]), key: c.key, h2: h ? 1 : 0, goal: c.H.filter(e => e.k === 'gol').map(e => ({ n: c.show(e), p: e.pi })) };
+    const h = this.hs(m), sc = N => +((h ? 2700 : 0) + (N - h) * 60 / DK).toFixed(1); m.id = (m.id || 0) + 1;
+    m.old = m.clip; m.clip = { id: m.id, at, n: c.n, ids: s.P.map(p => p.id), f: b64(c.buf), w: c.spd, acts, pts: c.pts.map(p => [p[0], sc(p[1])]), key: c.key, h2: h ? 1 : 0, goal: c.H.filter(e => e.k === 'gol').map(e => ({ n: c.show(e), p: e.pi })) };
     const E = [...m.carry, ...m.we.filter(e => e.xg == null || weight(e) > 1.2)], Q = []; m.carry = []; m.we = []; // gösterilmeyen olaylar, saat o dakikaya gelince yazılır
     for (const e of E) { e.lab ??= this.label(m, e.n); if (e.n > c.endN) { m.carry.push(e); continue; } Q.push({ at: at + (c.H.includes(e) ? c.show(e) * 100 + 60 : c.frameOf(e.n) * 100), f: () => this.apply(m, e) }); }
     for (let i = 0; i < c.n; i += 8) { const N = c.clockAt(i), k = this.minOf(m, N), l = this.label(m, N); Q.push({ at: at + i * 100, f: () => { m.min = k; m.lab = l; } }); }
-    const old = m.stat; this.snap(m); const st = m.stat; m.stat = old; m.end = at + c.n * 100; Q.push({ at: m.end - 600, f: () => { m.stat = st; } }); m.clkN = c.endN; m.lastF = c.lastF;
-    if (w.last) { const ht = m.wi === 4, l = this.label(m, c.endN); Q.push({ at: m.end - 40, f: () => { m.min = ht ? 45 : 90; m.st = ht ? 'ht' : 'ft'; m.events.push({ k: ht ? 'dv' : 'ms', min: l }); } }); if (ht) { m.end += 3500; m.plan = m.end; Q.push({ at: m.end - 20, f: () => { m.st = 'play'; m.events.push({ k: '2y', min: '45' }); } }); } else { m.done = true; m.doneAt = m.end + 3000; } }
+    const st = this.stats(m); m.end = at + c.n * 100; Q.push({ at: m.end - 600, f: () => { m.stat = st; } }); m.clkN = c.endN; m.lastF = c.lastF;
+    if (w.last) { const ht = m.wi === 4, l = this.label(m, c.endN); Q.push({ at: m.end - 40, f: () => { m.min = ht ? 45 : 90; m.st = ht ? 'ht' : 'ft'; m.events.push({ k: ht ? 'dv' : 'ms', min: l }); } }); if (ht) { m.end += 2600; m.plan = m.end; Q.push({ at: m.end - 20, f: () => { m.st = 'play'; m.events.push({ k: '2y', min: '45' }); } }); } else { m.done = true; m.doneAt = m.end + 3000; } }
     m.q.push(...Q); m.q.sort((a, b) => a.at - b.at); m.wi++; s.frames.splice(0, s.frames.length - 1); s.acts = []; m.ch = true;
     for (const t of this.teams) if (!t.bot && t.on && t.watch === m.i) this.send(t.id, { t: 'clip', i: m.i, c: m.clip });
   }
   react(m, min) { [this.T(m.h), this.T(m.a)].forEach((t, k) => { if (!t.bot || min < 60 || min % 5) return; const df = m.ss[k] - m.ss[1 - k], w = df < 0 ? (min >= 75 || df < -1 ? 4 : 3) : df > 0 && min >= 72 ? 1 : 2; if (w === t.tactic.mentality) return; t.tactic = { ...t.tactic, mentality: w, press: df < 0 ? 2 : df > 0 ? 0 : t.tactic.press }; m.sim.setTactic(k, t.tactic); m.we.push({ k: 'tak', n: m.sim.n, t0: m.sim.n, s: k, v: w }); }); }
   bench(m, min) { [this.T(m.h), this.T(m.a)].forEach((t, k) => { if ((t.bot || !t.on) && min >= 58 && min % 8 === 0 && m.subs[k] < 5) this.botSub(t, m, k); }); }
   botSub(t, m, k) {
-    const x = t.tactic; let best = null, bs = 1.2; this.snap(m);
+    const x = t.tactic; let best = null, bs = 1.2; this.tired(m);
     x.lineup.forEach((id, i) => { if (!i || id == null || m.red.includes(id)) return; const cur = eff(P(id), x.slots[i][0]) * (.78 + .22 * m.en[id] / 100); for (const b of t.squad) if (!x.lineup.includes(b) && !m.off.includes(b)) { const g = eff(P(b), x.slots[i][0]) - cur; if (g > bs) { bs = g; best = [i, id, b]; } } });
     if (!best) return; const [i, out, inn] = best; t.tactic = { ...x, lineup: x.lineup.map((v, j) => j === i ? inn : v) }; m.sim.setTactic(k, t.tactic); m.subs[k]++; m.off.push(out); m.we.push({ k: 'sub', n: m.sim.n, t0: m.sim.n, s: k, inn: [inn], out: [out] });
   }
@@ -219,13 +225,13 @@ export class Room {
     else if (this.phase === 'season') {
       if (!this.live) { const hum = this.teams.filter(t => !t.bot && t.on); if (hum.length && hum.every(t => t.ready)) this.startWeek(now); }
       else { let ch = false; 
-        for (const m of this.live) { if (m.st !== 'ft') this.run(m, now); if (m.ch) { m.ch = false; ch = true; } }
+        for (const m of [...this.live].sort((a, b) => (a.busy ? 0 : 1) - (b.busy ? 0 : 1) || a.end - b.end)) { if (m.st !== 'ft') this.run(m, now); if (m.ch) { m.ch = false; ch = true; } }
         if (this.live.every(m => m.st === 'ft' && now >= m.doneAt)) { if (!this.endAt) this.endAt = now + 2500; else if (now >= this.endAt) this.endWeek(); }
         if (ch && !this.dirty) this.send(null, { t: 'live', live: this.liveView() }); }
     }
     if (this.dirty) { this.dirty = false; this.send(null, { t: 'state', s: this.view(now) }); }
   }
-  liveView() { return this.live && this.live.map(({ i, h, a, min, sc, st, events, subs, off, red, en, stat, lab }) => ({ i, h, a, min, sc, st, events, subs, off, red, en, stat, lab })); }
+  liveView() { return this.live && this.live.map(({ i, h, a, min, sc, st, events, subs, off, red, en, stat, lab, hv }) => ({ i, h, a, min, sc, st, events, subs, off, red, en, stat, lab, hv })); }
   view(now) {
     return { code: this.code, phase: this.phase, host: this.host, settings: this.settings, now, teams: this.teams.map(({ key, said, watch, ...t }) => t),
       draft: this.phase === 'draft' ? this.draft : null, season: this.season, table: this.season ? this.table() : null, live: this.liveView() };

@@ -4406,22 +4406,32 @@ var GROUP = { GK: "GK", LB: "D", CB: "D", RB: "D", DM: "M", CM: "M", AM: "M", LW
 // src/sim.js
 var HX = 52.5;
 var HZ = 34;
+var TK = 0.05;
+var TQ = 0.5;
+var TF = 0.14;
 var D = 0.1;
 var GZ = 3.66;
 var FR = 3.4;
-var { hypot, max, min, abs, exp, sign, PI } = Math;
+var { max, min, abs, exp, sign, PI, sqrt } = Math;
+var hypot = (a, b) => sqrt(a * a + b * b);
 var cl = (v, a, b) => v < a ? a : v > b ? b : v;
 var lerp = (a, b, t) => a + (b - a) * t;
 var dist = (a, b) => hypot(a.x - b.x, a.z - b.z);
 var FIT = { LB: ["RB", "CB", "LW"], RB: ["LB", "CB", "RW"], CB: ["DM", "LB", "RB"], DM: ["CM", "CB"], CM: ["DM", "AM"], AM: ["CM", "LW", "RW", "ST"], LW: ["RW", "AM", "ST", "LB"], RW: ["LW", "AM", "ST", "RB"], ST: ["LW", "RW", "AM"], GK: [] };
 var fit = (p, s) => p.pos === s ? 1 : p.poss.includes(s) ? 0.99 : p.pos === "GK" || s === "GK" ? 0.55 : FIT[p.pos].includes(s) ? 0.95 : 0.85;
+var CX = [1, 0.5, -0.5, -1, -0.5, 0.5, 1];
+var CZ = [0, 0.866, 0.866, 0, -0.866, -0.866, 0];
+var PLAN = [["dik", 1.1], ["kanat", 1.1], ["duvar", 1], ["sabir", 0.8], ["solo", 0.8], ["uzak", 0.6]];
 var val = (u, w) => {
   const dg = hypot(HX - u, w * 1.15), k = (u + HX) / 105;
   return 8e-3 + 0.045 * k * k + 0.3 * exp(-dg / 11.5);
 };
+var HOWS = ["yerden", "uzak", "kafa", "frikik", "penalti", "plase", "asirtma", "gelisine", "vole", "rovasata", "firsat"];
 var Sim = class {
   constructor(tac, rand) {
     this.r = rand;
+    this.wet = 0;
+    this.fr = FR;
     this.n = 0;
     this.half = 1;
     this.T = tac;
@@ -4626,7 +4636,13 @@ var Sim = class {
     t.think = 0;
     const u = q.x * t.d;
     if (q.k === "penalti") return this.shoot(t, 0.76, "penalti");
-    if (q.k === "korner") return this.cross(t, true);
+    if (q.k === "korner") {
+      if (this.r() < 0.2) {
+        const m = this.P.filter((m2) => m2.s === t.s && m2 !== t && !m2.gk && !m2.out).sort((x, y) => dist(x, t) - dist(y, t))[0];
+        if (m) return this.pass(t, m, m.x, m.z, dist(m, t), 0, "kisa");
+      }
+      return this.cross(t, true);
+    }
     if (q.k === "frikik" && u > 24) {
       const g = hypot(HX - u, q.z);
       if (g < 28 && abs(q.z) < 16) return this.shoot(t, 0.07 * (0.4 + t.dur * 0.85), "frikik");
@@ -4694,23 +4710,24 @@ var Sim = class {
       u = min(u, sy > 0.55 ? off - 0.8 : 44);
       let bs = -1e9, bx = u, bz = w;
       for (let k = 0; k < 7; k++) {
-        const a = k * PI / 3, R = k ? 5.5 : 0, cu = min(u + Math.cos(a) * R, max(off - 0.6, bu)), cw = cl(w + Math.sin(a) * R, -32.5, 32.5), X = cu * d, Z = cw * d;
-        let mo = 12;
-        for (const o of O) {
-          const q = hypot(o.x - X, o.z - Z);
+        const R = k ? 5.5 : 0, cu = min(u + CX[k] * R, max(off - 0.6, bu)), cw = cl(w + CZ[k] * R, -32.5, 32.5), X = cu * d, Z = cw * d, lx = X - b.x, lz = Z - b.z, l2 = lx * lx + lz * lz + 0.01;
+        let mo = 144, lane = 81;
+        for (let i = 0; i < 11; i++) {
+          const o = O[i], ox = o.x, oz = o.z, q = (ox - X) * (ox - X) + (oz - Z) * (oz - Z);
           if (q < mo) mo = q;
+          let s = ((ox - b.x) * lx + (oz - b.z) * lz) / l2;
+          s = s < 0.08 ? 0.08 : s > 0.95 ? 0.95 : s;
+          const ax = ox - b.x - lx * s, az = oz - b.z - lz * s, q2 = ax * ax + az * az;
+          if (q2 < lane) lane = q2;
         }
-        let lane = 9;
-        const lx = X - b.x, lz = Z - b.z, ll = hypot(lx, lz) + 0.01;
-        for (const o of O) {
-          const s = cl(((o.x - b.x) * lx + (o.z - b.z) * lz) / ll / ll, 0.08, 0.95), q = hypot(o.x - b.x - lx * s, o.z - b.z - lz * s);
-          if (q < lane) lane = q;
+        mo = sqrt(mo);
+        for (let i = 0; i < 11; i++) {
+          const m = A[i];
+          if (m === p) continue;
+          const q = (m.x - X) * (m.x - X) + (m.z - Z) * (m.z - Z);
+          if (q < 49) mo -= (7 - sqrt(q)) * 0.7;
         }
-        for (const m of A) if (m !== p) {
-          const q = hypot(m.x - X, m.z - Z);
-          if (q < 7) mo -= (7 - q) * 0.7;
-        }
-        const sc = min(mo, 9) + min(lane, 4) * 1.3 - R * 0.25 + (cu - u) * 0.08 - hypot(X - p.x, Z - p.z) * 0.12;
+        const sc = min(mo, 9) + min(sqrt(lane), 4) * 1.3 - R * 0.25 + (cu - u) * 0.08 - hypot(X - p.x, Z - p.z) * 0.12;
         if (sc > bs) {
           bs = sc;
           bx = cu;
@@ -4721,7 +4738,7 @@ var Sim = class {
       p.tz = bz * d;
       const g = hypot(p.tx - p.x, p.tz - p.z);
       p.ef = g > 14 || cnt && sy > 0.5 ? 0.95 : g > 6 ? 0.74 : 0.5;
-      if (this.own && !this.dead && bu > -18 && sy > 0.5 && pu > bu - 12 && pu > off - 16 && this.r() < (ro === "ST" ? 0.022 : 0.013) * (0.4 + p.kos * 0.85) * (cnt ? 1.6 : 1) * (1 + ment * 0.15)) p.run = { u: min(off + 14, 47), w: cl(p.z * d * 0.62 + (this.r() - 0.5) * 8, -20, 20), til: n + 24 };
+      if (this.own && !this.dead && bu > -18 && sy > 0.5 && pu > bu - 12 && pu > off - 16 && this.r() < (ro === "ST" ? 0.06 : 0.036) * (this.pl === "dik" ? 1.7 : 1) * (0.4 + p.kos * 0.85) * (cnt ? 1.6 : 1) * (1 + ment * 0.15)) p.run = { u: min(off + 14, 47), w: cl(p.z * d * 0.62 + (this.r() - 0.5) * 8, -20, 20), til: n + 24 };
     }
     const V = this.T[1 - at], e = -d, bu2 = b.x * e, bw2 = b.z * e, pr = V.press, deep = bu2 < -28;
     let line = cl(bu2 - [21, 17, 13.5][pr], -39, [-12, -2, 7][pr]);
@@ -4804,7 +4821,7 @@ var Sim = class {
           vz *= 0.72;
         }
       } else {
-        const v = hypot(vx, vz), q = max(0, v - FR * D) / (v || 1);
+        const v = hypot(vx, vz), q = max(0, v - this.fr * D) / (v || 1);
         vx *= q;
         vz *= q;
       }
@@ -4885,11 +4902,14 @@ var Sim = class {
     return max(4e-3, x * 0.78 ** bl * (n < 1.3 ? 0.7 : n < 2.2 ? 0.86 : 1));
   }
   decide(p, rs) {
-    const b = this.b, T = this.T[p.s], r = this.r, u = p.x * p.d, w = p.z * p.d, [pd, po] = this.near(p), here = val(u, w), ment = T.mentality - 2, cnt = T.style === 3 && this.n - this.chain < 90, fwd = 1 + ment * 0.12 + (T.tempo - 1) * 0.1 + (cnt ? 0.28 : 0) + min(2.2, max(0, this.n - this.chain - 110) / 130), ns = 0.011 * (1.5 - p.viz), O = [];
+    const b = this.b, T = this.T[p.s], r = this.r, u = p.x * p.d, w = p.z * p.d, [pd, po] = this.near(p), here = val(u, w), ment = T.mentality - 2, cnt = T.style === 3 && this.n - this.chain < 90, fwd = 1 + ment * 0.12 + (T.tempo - 1) * 0.1 + (cnt ? 0.28 : 0) + min(2.2, max(0, this.n - this.chain - 110) / 130), ns = 0.011 * (1.5 - p.viz), O = [], pl = this.pl;
+    if (this.n - this.plN > 130) this.newPlan(p.s);
     const lose = (x, y) => (val(-x, -y) + 0.016) * (1 - ment * 0.07);
     if (!rs || rs === "frikik") {
       const x = this.xg(p);
-      if (HX - u < 31 && x > 0.032) O.push([x * 1 * (0.75 + (HX - u > 18 ? p.uzs : p.bit) * 0.35) + (x > 0.1 ? 0.05 : 0) + (r() - 0.5) * 0.02, () => this.shoot(p, x, HX - u > 19 ? "uzak" : "yerden")]);
+      if (HX - u < 31 && x > 0.028) O.push([x * 1.6 * (0.75 + (HX - u > 18 ? p.uzs : p.bit) * 0.35) + (x > 0.1 ? 0.05 : 0) + (p.ft > this.n && x > 0.045 ? 0.09 : 0) + (pl === "uzak" && HX - u > 17 && pd > 1.6 ? 0.035 : 0) + (r() - 0.5) * 0.02, () => this.shoot(p, x, this.howOf(p, HX - u))]);
+      const gk = this.P[(1 - p.s) * 11], gd = dist(gk, p);
+      if (gd < 5.5 && u > 34 && hypot(HX - u, w) > 5 && gk.stun <= 0) O.push([0.1 + p.dr * 0.12 + (r() - 0.5) * 0.16, () => this.round(p, gk)]);
     }
     for (const m of this.P) {
       if (m.s !== p.s || m === p || m.out) continue;
@@ -4901,12 +4921,12 @@ var Sim = class {
       const [op] = this.near(m);
       const pq = 0.62 + p.ps * 0.42, lq = 0.62 + p.lp * 0.42, gv = (val(mu, mw) - here) * fwd, pv = here + (gv > 0 ? gv : gv * 0.75), opn = min(op, 8) * 16e-4 + (op < 1.8 ? -0.012 : 0);
       if (g < 34) {
-        const v = Math.sqrt(36 + 2 * FR * g), q = this.lane(p.x, p.z, X, Z, p.s, v * 0.8) * min(1, pq + 0.12 - g * 3e-3) * (pd < 1.5 ? 0.9 : 1);
-        O.push([q * (pv + opn) - (1 - q) * lose((u + mu) / 2, (w + mw) / 2) + (T.style === 0 ? g < 18 ? 5e-3 : -2e-3 : 0) + (T.style === 1 && abs(mw) > 19 ? 6e-3 : 0) + (r() - 0.5) * ns * 2, () => this.pass(p, m, X, Z, g, 0)]);
+        const v = Math.sqrt(36 + 2 * this.fr * g), q = this.lane(p.x, p.z, X, Z, p.s, v * 0.8) * min(1, pq + 0.12 - g * 3e-3) * (pd < 1.5 ? 0.9 : 1);
+        O.push([q * (pv + opn) - (1 - q) * lose((u + mu) / 2, (w + mw) / 2) + (T.style === 0 ? g < 18 ? 5e-3 : -2e-3 : 0) + (pl === "sabir" && g < 18 ? 6e-3 : pl === "kanat" && abs(mw) > 19 && u < 34 ? 9e-3 : pl === "duvar" && m === this.lp && this.n - this.lpN < 34 ? 0.03 : 0) + (u > 40 && abs(w) > 6 && mu < u - 1 && mu > 34 && abs(mw) < 11 ? pl === "kanat" ? 0.05 : 0.11 : 0) + (T.style === 1 && abs(mw) > 19 ? 6e-3 : 0) + (r() - 0.5) * ns * 2, () => this.pass(p, m, X, Z, g, 0, u > 40 && abs(w) > 6 && mu < u - 1 && mu > 34 && abs(mw) < 11 ? "geri" : m === this.lp && this.n - this.lpN < 34 && mu > u + 2 ? "duvar" : null)]);
       }
       if (g > 20) {
         const q = this.lane(p.x, p.z, X, Z, p.s, 17, 1) * min(0.93, lq - 0.05 - g * 45e-4);
-        O.push([q * (pv + opn) - (1 - q) * lose(mu, mw) * 0.75 + (T.style === 2 ? mu > u + 15 ? 9e-3 : 0 : -4e-3) + (T.style === 1 && abs(mw) > 20 && w * mw < 0 ? 7e-3 : 0) + (r() - 0.5) * ns * 2, () => this.pass(p, m, X, Z, g, 1)]);
+        O.push([q * (pv + opn) - (1 - q) * lose(mu, mw) * 0.75 + (T.style === 2 ? mu > u + 15 ? 9e-3 : 0 : -0.011) + (T.style === 1 && abs(mw) > 20 && w * mw < 0 ? 7e-3 : 0) + (r() - 0.5) * ns * 2, () => this.pass(p, m, X, Z, g, 1)]);
       }
       if (m.run && mu0 > u - 4 && !rs) for (const L of [8, 13]) {
         const ru = min(47, mu0 + L), rw = lerp(m.z * m.d, m.run.w, 0.55), TX = ru * p.d, TZ = rw * p.d, g2 = hypot(TX - p.x, TZ - p.z);
@@ -4917,12 +4937,12 @@ var Sim = class {
           const q2 = hypot(TX - o.x, TZ - o.z) / (o.vm * 0.95) + (o.gk ? 0.5 : 0.3);
           if (q2 < th) th = q2;
         }
-        const q = this.lane(p.x, p.z, TX, TZ, p.s, 13) * cl(0.5 + (th - mine) * 0.55, 0.04, 0.92) * (0.6 + p.viz * 0.45);
-        O.push([q * (here + (val(ru, rw) - here) * fwd + 0.012) - (1 - q) * lose(ru, rw) + (r() - 0.5) * ns * 2, () => this.pass(p, m, TX, TZ, g2, 2)]);
+        const q = this.lane(p.x, p.z, TX, TZ, p.s, 13) * cl(0.68 + (th - mine) * 0.5, 0.06, 0.96) * (0.6 + p.viz * 0.45);
+        O.push([q * (here + (val(ru, rw) - here) * fwd + (pl === "dik" ? 0.06 : 0.04)) - (1 - q) * lose(ru, rw) * 0.8 + (r() - 0.5) * ns * 2, () => this.pass(p, m, TX, TZ, g2, 2)]);
       }
     }
     if (!rs) {
-      if (u > 30 && abs(w) > 14) O.push([0.052 + (T.style === 1 ? 0.025 : 0) + (abs(w) < 22 && u > 42 ? 0.02 : 0) + p.cr * 0.025 + (r() - 0.5) * 0.03, () => this.cross(p)]);
+      if (u > 30 && abs(w) > 14) O.push([0.052 + (T.style === 1 ? 0.025 : 0) + (pl === "kanat" ? 0.02 : -0.02) + (abs(w) < 22 && u > 42 ? 0.02 : 0) + p.cr * 0.025 + (r() - 0.5) * 0.03, () => this.cross(p)]);
       let bd = -1, ba = 0;
       for (let k = -3; k <= 3; k++) {
         const a = k * 0.5 + (abs(w) > 26 && k * w > 0 ? -k * 0.5 : 0) - (u > 26 ? Math.atan2(w, HX - u) * 0.8 : 0), X = u + Math.cos(a) * 7, Z = w + Math.sin(a) * 7;
@@ -4932,13 +4952,13 @@ var Sim = class {
           const q2 = hypot(o.x * p.d - X, o.z * p.d - Z), q22 = hypot(o.x * p.d - (X + u) / 2, o.z * p.d - (Z + w) / 2);
           mo = min(mo, q2, q22 + 0.8);
         }
-        const q = cl(0.3 + mo * 0.088 + (p.dr * 0.7 + p.cev * 0.3 - 0.7) * 0.5, 0.1, 0.975), s = q * (here + (val(X, Z) - here) * fwd) - (1 - q) * lose(X, Z);
+        const q = cl(0.36 + mo * 0.088 + (p.dr * 0.7 + p.cev * 0.3 - 0.7) * 0.5, 0.1, 0.975), s = q * (here + (val(X, Z) - here) * fwd) - (1 - q) * lose(X, Z);
         if (s > bd) {
           bd = s;
           ba = a;
         }
       }
-      O.push([bd + (pd > 5 ? 6e-3 : -4e-3) - (T.tempo - 1) * 2e-3 + (r() - 0.5) * ns, () => {
+      O.push([bd + (pl === "solo" ? 9e-3 : 0) + (pd > 5 ? 6e-3 : -4e-3) - (T.tempo - 1) * 2e-3 + (r() - 0.5) * ns, () => {
         const c = Math.cos(ba), s = Math.sin(ba);
         p.tx = cl(p.x + c * 9 * p.d, -51.5, 51.5);
         p.tz = cl(p.z + s * 9 * p.d, -33, 33);
@@ -4963,8 +4983,33 @@ var Sim = class {
     this.lt = p;
     this.act(p, k, t);
   }
-  pass(p, m, X, Z, g, ty) {
-    const r = this.r, [pd] = this.near(p), er = (1.12 - (ty === 1 ? p.lp : p.ps)) * (0.105 + (pd < 1.6 ? 0.06 : 0) + (ty ? 0.02 : 0)) * (r() + r() - 1), a = Math.atan2(Z - p.z, X - p.x) + er;
+  howOf(p, g) {
+    const r = this.r, gk = this.P[(1 - p.s) * 11], out = HX - abs(gk.x), n = this.n;
+    if (this.lt === gk && n - (this.svN || -99) < 40) return "firsat";
+    if (g > 19) return "uzak";
+    if (out > 2 && g > 6 && r() < 0.12 + p.dur * 0.3) return "asirtma";
+    if (n - (this.recN || -99) < 9) return "gelisine";
+    return p.sog * 0.6 + r() * 0.8 > 0.95 ? "plase" : "yerden";
+  }
+  round(p, gk) {
+    const r = this.r;
+    if (r() < 0.28 + p.dr * 0.45 - gk.br * 0.3) {
+      this.act(p, "calim", gk);
+      gk.stun = 13;
+      p.think = 5;
+      p.tx = (HX - 4) * p.d;
+      p.tz = p.z + (p.z > gk.z ? 3 : -3);
+      p.ef = 1;
+    } else {
+      this.act(gk, "ayak");
+      this.svN = this.n;
+      this.take(gk);
+    }
+  }
+  pass(p, m, X, Z, g, ty, kd) {
+    this.lp = p;
+    this.lpN = this.n;
+    const r = this.r, [pd] = this.near(p), er = (1.12 - (ty === 1 ? p.lp : p.ps)) * (0.08 + (pd < 1.6 ? 0.06 : 0) + (ty ? 0.02 : 0)) * (r() + r() - 1), a = Math.atan2(Z - p.z, X - p.x) + er;
     this.st.pass[p.s]++;
     this.pick = { p, m, off: m.x * m.d > this.off + 0.3 };
     this.rec = m;
@@ -4973,14 +5018,14 @@ var Sim = class {
       const T = 0.95 + g / 27, v = g / T * (1 + (r() - 0.5) * 0.12 * (1.2 - p.lp));
       this.let(p, Math.cos(a) * v, 9.8 * T / 2, Math.sin(a) * v, "uzun", m);
     } else {
-      const v = Math.sqrt((ty === 2 ? 9 : 34) + 2 * FR * g) * (1 + (r() - 0.5) * 0.1);
-      this.let(p, Math.cos(a) * v, 0, Math.sin(a) * v, ty === 2 ? "ara" : "pas", m);
-      if (!p.gk && g < 17 && p.x * p.d > -15 && (m.x - p.x) * p.d > -4 && r() < 0.3 * (0.4 + p.kos * 0.8)) p.run = { u: min(p.x * p.d + 16, 47), w: cl(p.z * p.d + (r() - 0.5) * 10, -30, 30), til: this.n + 26 };
+      const v = Math.sqrt((ty === 2 ? 9 : 34) + 2 * this.fr * g) * (1 + (r() - 0.5) * 0.1);
+      this.let(p, Math.cos(a) * v, 0, Math.sin(a) * v, ty === 2 ? "ara" : kd || "pas", m);
+      if (!p.gk && g < 17 && p.x * p.d > -15 && (m.x - p.x) * p.d > -4 && r() < (this.pl === "duvar" ? 0.75 : 0.3) * (0.4 + p.kos * 0.8)) p.run = { u: min(p.x * p.d + 16, 47), w: cl(p.z * p.d + (r() - 0.5) * 10, -30, 30), til: this.n + 26 };
     }
   }
   cross(p, set) {
     const r = this.r, L = this.P.filter((m2) => m2.s === p.s && m2 !== p && !m2.gk && !m2.out && m2.x * m2.d > 36 && abs(m2.z) < 13 && (set || m2.x * m2.d < this.off + 0.3));
-    const m = L.map((m2) => [m2.kaf + r() * 0.5, m2]).sort((a2, b) => b[0] - a2[0])[0]?.[1];
+    const m = L.map((m2) => [m2.kaf + r() * 0.9, m2]).sort((a2, b) => b[0] - a2[0])[0]?.[1];
     const X = m ? m.x + m.vx * 0.6 : 43 * p.d, Z = m ? m.z + m.vz * 0.6 : 0, e = (1.15 - (set ? p.dur : p.cr)) * 9, tx2 = X + (r() - 0.5) * e, tz = Z + (r() - 0.5) * e, g = hypot(tx2 - p.x, tz - p.z), T = 0.72 + g / 31, a = Math.atan2(tz - p.z, tx2 - p.x), v = g / T;
     this.st.pass[p.s]++;
     this.pick = { p, m: m || p, off: false };
@@ -4994,7 +5039,7 @@ var Sim = class {
     this.let(p, Math.cos(a) * v * p.d, head ? 5 : 9 + r() * 3, Math.sin(a) * v, head ? "kafa" : "uzun");
   }
   shoot(p, x, how) {
-    const r = this.r, b = this.b, O = 1 - p.s, gk = this.P[O * 11], g0 = hypot(HX - p.x * p.d, p.z), e = how === "penalti", pg = min(0.93, x * (how === "kafa" ? 0.42 + p.kaf * 0.8 : 0.25 + (how === "uzak" ? p.uzs : how === "frikik" ? p.dur : p.bit) * 0.82 + p.sog * 0.15) * (1.62 - (g0 < 11 ? gk.rf * 0.5 + gk.br * 0.28 : gk.rf * 0.78)) * (e ? 1 : 0.78)), bk = e ? 0 : min(0.55, 0.07 + (this.bl || 0) * 0.17), q = r(), g = hypot(HX - p.x * p.d, p.z);
+    const r = this.r, b = this.b, O = 1 - p.s, gk = this.P[O * 11], g0 = hypot(HX - p.x * p.d, p.z), e = how === "penalti", pg = min(0.93, x * (how === "kafa" ? 0.42 + p.kaf * 0.8 : 0.25 + (how === "uzak" ? p.uzs : how === "frikik" ? p.dur : p.bit) * 0.82 + p.sog * 0.15) * (1.62 - (g0 < 11 ? gk.rf * 0.5 + gk.br * 0.28 : gk.rf * 0.78)) * (e ? 1 : 0.92) * (gk.stun > 3 ? 2.4 : 1) * ({ firsat: 1.15, asirtma: 1.1, vole: 0.9, rovasata: 0.8 }[how] || 1)), bk = e ? 0 : min(0.55, 0.07 + (this.bl || 0) * 0.17), q = r(), g = hypot(HX - p.x * p.d, p.z);
     const as = this.pick?.m === p && this.n - (this.recN || 0) < 90 ? this.pick.p.id : null, k = q < pg ? "gol" : q < pg + (1 - pg) * bk ? "blok" : q < pg + (1 - pg) * (bk + (1 - bk) * 0.33) ? "kurtaris" : q < pg + (1 - pg) * (bk + (1 - bk) * 0.365) ? "direk" : "aut";
     const sd = r() < 0.5 ? -1 : 1;
     let gz = sd * (1.5 + r() * 1.9), gy = r() < 0.55 ? 0.2 + r() * 0.5 : 1 + r() * 1.2;
@@ -5014,11 +5059,16 @@ var Sim = class {
     this.st.shots[p.s]++;
     this.st.xg[p.s] += x;
     if (k === "gol" || k === "kurtaris") this.st.on[p.s]++;
-    const v = how === "kafa" ? 15 + r() * 3 : e ? 25 : 22 + p.uzs * 8 * (g > 12 ? 1 : 0.7), T = max(0.12, (g - 0.4) / v), gx = HX * p.d;
-    const ev = this.log(k, p.s, { sh: p.id, as: e || how === "frikik" ? null : as, how, gk: gk.id, xg: x, id: ++this.sid || (this.sid = 1) });
+    if (k === "gol" && how === "plase") gy = 0.2 + r() * 0.4;
+    if (k === "gol" && how === "asirtma") {
+      gy = 1.4 + r() * 0.7;
+      gz *= 0.5;
+    }
+    const v = how === "kafa" ? 15 + r() * 3 : e ? 25 : how === "asirtma" ? 12.5 : how === "plase" ? 19 + r() * 2 : 22 + p.uzs * 8 * (g > 12 ? 1 : 0.7), T = max(0.12, (g - 0.4) / v), gx = HX * p.d;
+    const ev = this.log(k, p.s, { pl: this.pl, sh: p.id, as: e || how === "frikik" ? null : as, how, gk: gk.id, xg: x, id: ++this.sid || (this.sid = 1) });
     this.shot = { p, k, gk, end: this.n + T / D, gz, gy, ev, T: T / D };
     this.rec = null;
-    this.let(p, (gx - b.x) / T, (gy - b.y + 4.9 * T * T) / T, (gz - b.z) / T, how === "kafa" ? "kafa" : "sut");
+    this.let(p, (gx - b.x) / T, (gy - b.y + 4.9 * T * T) / T, (gz - b.z) / T, how === "kafa" ? "kafa" : "sut", HOWS.indexOf(how));
     p.lock = 12;
     if (how !== "kafa" && !e && T > 0.45 && k !== "blok") {
       const c = (r() < 0.5 ? -1 : 1) * (how === "frikik" ? 9 : 5) * (0.5 + r());
@@ -5052,7 +5102,7 @@ var Sim = class {
       b.vx *= 0.25;
       b.vz *= 0.3;
       b.vy = 0;
-      this.goal = { s: h.p.s, p: h.p, til: this.n + 50 };
+      this.goal = { s: h.p.s, p: h.p, til: this.n + 50, v: r() * 4 | 0 };
       return;
     }
     if (h.k === "blok") {
@@ -5078,6 +5128,7 @@ var Sim = class {
     }
     if (h.k === "kurtaris") {
       this.lt = h.gk;
+      this.svN = this.n;
       const hold = r() < 0.48;
       this.act(h.gk, hold ? "tut" : h.gy > 1.2 ? "yumruk" : abs(h.gz - h.gk.z) < 1 ? "ayak" : "celme");
       if (hold) {
@@ -5095,8 +5146,16 @@ var Sim = class {
       }
     }
   }
+  newPlan(s) {
+    const y = this.T[s].style, W = PLAN.map(([k, w]) => w * (k === ["sabir", "kanat", "dik", "dik"][y] ? 1.9 : 1) * (k === this.pl ? 0.25 : 1));
+    let q = this.r() * W.reduce((a, b) => a + b), i = 0;
+    while (i < 5 && (q -= W[i]) > 0) i++;
+    this.pl = PLAN[i][0];
+    this.plN = this.n;
+  }
   turn(p) {
     if (this.ps !== p.s) {
+      this.newPlan(p.s);
       this.ps = p.s;
       this.chain = this.n;
       this.mv = null;
@@ -5133,8 +5192,10 @@ var Sim = class {
     p.tz = p.z;
     p.ef = 0.55;
     const g = hypot(HX - p.x * p.d, p.z);
-    if (!p.gk && g < 14) p.think = 2 + this.r() * 7 | 0;
-    else if (!p.gk && bv > 9 && this.r() < bv / 16 * (1.02 - p.ct) * 0.22) {
+    if (!p.gk && g < 17) {
+      p.ft = this.r() < 0.5 ? this.n + 4 : 0;
+      p.think = p.ft ? 1 : 2 + this.r() * 7 | 0;
+    } else if (!p.gk && bv > 9 && this.r() < bv / 16 * (1.02 - p.ct) * (this.wet ? 0.36 : 0.22)) {
       const a = Math.atan2(b.vz, b.vx) + (this.r() - 0.5) * 1.6, v = 3 + this.r() * 3;
       this.own = null;
       this.rec = p;
@@ -5172,7 +5233,8 @@ var Sim = class {
       }
       const x = 0.4 * exp(-g / 7) * (L.some((p) => p.s !== w.s) ? 0.72 : 1);
       this.bl = 0;
-      return this.shoot(w, max(0.01, x), "kafa");
+      const vo = !L.some((p) => p.s !== w.s) && b.y < 1.9 && r() < 0.55;
+      return this.shoot(w, max(0.01, x), vo ? r() < 0.1 ? "rovasata" : "vole" : "kafa");
     }
     if (u < -22) {
       if (u < -40 && r() < 0.3) {
@@ -5198,6 +5260,11 @@ var Sim = class {
     const e = (r() - 0.5) * 3;
     this.let(w, (t.x + e - w.x) / T2, 0.5, (t.z + e - w.z) / T2, "kafa");
   }
+  rain() {
+    this.wet = 1;
+    this.fr = 2.75;
+  }
+  // ıslak zeminde top kayar, kontrol zorlaşır
   turnSoft(p) {
     if (this.ps !== p.s) {
       this.turn(p);
@@ -5222,7 +5289,7 @@ var Sim = class {
       } else {
         P2.forEach((p) => {
           if (p.s === G.s && !p.gk) {
-            const c = 40 * p.d, z = 27;
+            const [cx, z] = [[40, 27], [46, -28], [2, 30], [20, 6]][G.v], c = cx * p.d;
             if (p === G.p) {
               p.tx = c + 6 * p.d;
               p.tz = z + 3;
@@ -5276,7 +5343,7 @@ var Sim = class {
       }
       if (h) b.vy -= 0.98;
       else {
-        const v = hypot(b.vx, b.vz), q = max(0, v - FR * D) / (v || 1);
+        const v = hypot(b.vx, b.vz), q = max(0, v - this.fr * D) / (v || 1);
         b.vx *= q;
         b.vz *= q;
       }
@@ -5315,7 +5382,7 @@ var Sim = class {
           } else {
             L.sort((x, y) => x[0] - y[0]);
             for (const [, p] of L) {
-              const c = p === this.rec ? 1.32 - v / 42 : p.gk ? 0.95 : (p.s === this.lt?.s ? 1.1 : 0.92) - v / 27;
+              const c = p === this.rec ? 1.32 - v / 42 : p.gk ? 0.95 : (p.s === this.lt?.s ? 1.1 : 0.8) - v / 27;
               if (r() < c * (0.8 + p.ct * 0.25)) {
                 this.take(p);
                 break;
@@ -5343,8 +5410,8 @@ var Sim = class {
       if (this.own === o && !o.gk) {
         for (const p of this.pr || []) if (p.s !== o.s && p.stun <= 0 && this.own === o) {
           const g = dist(p, b);
-          if (g < 1.7 && r() < 0.27) {
-            const q = 0.4 * (p.kap / (o.dr * 0.75 + o.guc * 0.25)) ** 1.7 * (0.75 + p.guc * 0.3), z = r();
+          if (g < 1.7 && r() < TK) {
+            const q = TQ * (p.kap / (o.dr * 0.75 + o.guc * 0.25)) ** 1.7 * (0.75 + p.guc * 0.3), z = r();
             if (z < q) {
               this.act(p, "kap", o);
               if (r() < 0.62) {
@@ -5362,7 +5429,7 @@ var Sim = class {
                 o.lock = 4;
                 p.lock = 2;
               }
-            } else if (z < q + 0.032) {
+            } else if (z < q + TF) {
               const box = o.x * o.d > HX - 16.5 && abs(o.z) < 20.2;
               if (!box || r() < 0.1) {
                 this.st.foul[p.s]++;
@@ -5388,7 +5455,7 @@ var Sim = class {
                 return this.rec1();
               }
             } else {
-              p.stun = 3 + r() * 4;
+              p.stun = 5 + r() * 6;
               const ca = Math.atan2(o.vz, o.vx) + ((p.x - o.x) * -o.vz + (p.z - o.z) * o.vx > 0 ? -1 : 1) * (0.55 + r() * 0.5), v = max(hypot(o.vx, o.vz) * 0.8, 2.6);
               o.vx = Math.cos(ca) * v;
               o.vz = Math.sin(ca) * v;
@@ -5396,7 +5463,8 @@ var Sim = class {
               o.tz = cl(o.z + Math.sin(ca) * 5, -33, 33);
               o.ef = 1;
               o.think = max(o.think, 3);
-              this.act(o, "calim", p);
+              const fl = o.dr * 0.7 + r() * 0.55;
+              this.act(o, fl > 0.98 ? ["bacak", "spin", "bas"][r() * 3 | 0] : hypot(o.vx, o.vz) > 5.5 ? "hiz" : "calim", p);
             }
           }
         }
@@ -5437,7 +5505,7 @@ var Sim = class {
       const v = hypot(p.vx, p.vz);
       p.x = cl(p.x + p.vx * D, -53.5, 53.5);
       p.z = cl(p.z + p.vz * D, -35, 35);
-      p.en = max(0.25, p.en - (21e-7 + max(0, v - 3) * 24e-7) * (1.6 - p.day * 0.85) * 2);
+      p.en = max(0.25, p.en - (42e-7 + max(0, v - 3) * 48e-7) * (1.6 - p.day * 0.85) * 2);
     }
     if (this.n % 2) for (let i = 0; i < 22; i++) for (let j = i + 1; j < 22; j++) {
       const A = P2[i], B = P2[j], dx = B.x - A.x;
@@ -5478,20 +5546,23 @@ var Sim = class {
 };
 
 // src/yayin.js
-var { min: min2, max: max2, floor, hypot: hypot2, round, abs: abs2 } = Math;
+var { min: min2, max: max2, floor, round, abs: abs2, sqrt: sqrt2 } = Math;
+var hypot2 = (a, b) => sqrt2(a * a + b * b);
 var weight = (e) => e.k === "gol" ? 10 : e.k === "kirmizi" ? 7 : e.how === "penalti" ? 6 : e.k === "direk" ? 3 + e.xg : e.k === "kurtaris" ? 1.6 + e.xg * 4 : e.xg ? (e.k === "blok" ? 0.3 : 1) + e.xg * 4 : 0;
 var gap = (f, g) => {
   let c = hypot2(f[44] - g[44], f[46] - g[46]) * 3;
   for (let i = 0; i < 44; i += 2) c += min2(700, hypot2(f[i] - g[i], f[i + 1] - g[i + 1]));
   return c;
 };
-function cut({ F, events, sec, first, last, clk0, lastF }) {
+function cut({ F, events, sec, first, last, clk0, lastF, hist = [] }) {
   const f0 = F[0][0], ix = (n2) => max2(0, min2(F.length - 1, n2 - f0)), goals = events.filter((e) => e.k === "gol").length, cap = max2(goals, floor(sec / 5) || 1), H = [];
-  for (const e of events.filter((e2) => weight(e2) > 1.25).sort((a, b) => weight(b) - weight(a))) {
+  const kind = (e) => [e.how, e.k + e.s, e.pl], w8 = (e) => weight(e) - (e.k === "gol" ? 0 : hist.slice(-4).reduce((x, h) => x + h.filter((v, i) => v === kind(e)[i]).length * 0.35, 0));
+  for (const e of events.filter((e2) => weight(e2) > 1.08).sort((a, b) => w8(b) - w8(a))) {
     if (H.length >= cap) break;
     if (!H.some((h) => abs2(h.t0 - e.t0) < 110)) H.push(e);
   }
   H.sort((a, b) => a.t0 - b.t0);
+  H.forEach((e) => hist.push(kind(e)));
   const out = [], spd = [], src = [], pts = [[0, clk0]], key = [];
   let prev = lastF;
   const push = (f, v, n2) => {
@@ -5515,20 +5586,29 @@ function cut({ F, events, sec, first, last, clk0, lastF }) {
     }
     return o;
   };
+  const far = (a, b) => {
+    let m = 0;
+    for (let i = 0; i < 44; i += 2) if (abs2(a[i + 1]) < 900 && abs2(b[i + 1]) < 900) m = max2(m, hypot2(a[i] - b[i], a[i + 1] - b[i + 1]));
+    return m / 20;
+  };
   const morph = (f) => {
     if (!prev) return;
-    const g = gap(prev, f);
-    if (g < 300) return;
-    const K = g < 1500 ? 2 : 5;
+    const m = far(prev, f);
+    if (m < 2.2) return;
+    const A = prev, K = min2(11, Math.ceil(m / 2.4));
     for (let q = 1; q <= K; q++) {
       const t = q / (K + 1), e = t * t * (3 - 2 * t);
-      push(Int16Array.from(prev, (v, j) => v + (f[j] - v) * e), 40, -1);
+      push(Int16Array.from(A, (v, j) => v + (f[j] - v) * e), 40, -1);
     }
+    prev = f;
   };
   const play = (J, sp) => {
     if (!J.length) return;
     for (let p = 0; p < J.length; p += sp(p)) {
-      const i = floor(p), q = p - i, A = F[J[i]][1], C = F[J[min2(J.length - 1, i + 1)]][1];
+      const i = floor(p), q = p - i, A = F[J[i]][1];
+      if (p > 0 && far(prev, A) > 4.4) morph(A);
+      prev = A;
+      const C = F[J[min2(J.length - 1, i + 1)]][1];
       push(q < 0.02 ? A : Int16Array.from(A, (v, j) => abs2(C[j] - v) > 160 ? v : v + (C[j] - v) * q), round(sp(p) * 10), F[J[i]][0]);
     }
     prev = F[J.at(-1)][1];
@@ -5571,7 +5651,7 @@ function cut({ F, events, sec, first, last, clk0, lastF }) {
     rest -= t;
     pa = 200;
   }
-  const share = max2(0.9, rest / (core.length + (last ? 0.5 : 0) || 1));
+  const share = max2(0.7, rest / (core.length + (last ? 0.5 : 0) || 1) - 0.8);
   core.forEach((c) => {
     if (c.a > pa) lead(pa, c.a, share);
     pts.push([out.length, F[c.J[0]][0]]);
@@ -5725,6 +5805,8 @@ function place(t, id, slot) {
   }
   t.tactic = { ...t.tactic, lineup: l };
 }
+var DK = 300;
+var LEAD = 2600;
 var MIN_NEED = { GK: 1, D: 4, M: 3, F: 2 };
 var WANT = { GK: 1, LB: 1, CB: 3, RB: 1, DM: 1, CM: 3, AM: 1, LW: 1, RW: 1, ST: 2 };
 function draftRule(team, settings, taken, auto = false) {
@@ -5857,8 +5939,8 @@ var Room = class {
       case "watch":
         t.watch = clampI(m.i, 0, 9, 0);
         {
-          const c = this.live?.[t.watch]?.clip;
-          if (c) this.send(id, { t: "clip", i: t.watch, c });
+          const w = this.live?.[t.watch];
+          for (const c of [w?.old, w?.clip]) if (c) this.send(id, { t: "clip", i: t.watch, c });
         }
         return;
       case "say":
@@ -6037,10 +6119,12 @@ var Room = class {
   }
   startWeek(now) {
     this.teams.forEach(fillLineup);
-    const Tn = (f) => [this.T(f.h).tactic, this.T(f.a).tactic], at = now + 1500;
+    const Tn = (f) => [this.T(f.h).tactic, this.T(f.a).tactic], at = now + 2600;
     this.live = this.season.weeks[this.season.week].map((f, i) => {
       const m = { i, h: f.h, a: f.a, min: 0, lab: "0", sc: [0, 0], ss: [0, 0], st: "play", events: [], subs: [0, 0], off: [], red: [], en: {}, stat: null, sim: new Sim(Tn(f), this.r), q: [], seen: 0, wi: 0, we: [], carry: [], end: at, plan: at };
       m.sim.cap = 9e3;
+      m.hv = ["", "", "", "yagmur", "aksam"][Math.floor(this.r() * 5)];
+      if (m.hv === "yagmur") m.sim.rain();
       this.win(m);
       return m;
     });
@@ -6062,12 +6146,12 @@ var Room = class {
   win(m) {
     const last = m.wi % 5 === 4, two = m.wi > 4;
     if (last) m.add = Math.min(two ? 5 : 3, (two ? 2 : 1) + Math.floor((m.ss[0] + m.ss[1] + m.subs[0] + m.subs[1]) / 3 + this.r() * 1.4));
-    m.w = { b: this.hs(m) + (m.wi % 5 + 1) * 5400 + (last ? m.add * 600 : 0), last };
+    m.w = { b: this.hs(m) + (m.wi % 5 + 1) * 9 * DK + (last ? m.add * DK : 0), last };
     m.busy = true;
   }
   half(m, n) {
     const h = this.hs(m), two = h && n >= h;
-    return [two ? 45 : 0, Math.floor((n - (two ? h : 0)) / 600)];
+    return [two ? 45 : 0, Math.floor((n - (two ? h : 0)) / DK)];
   }
   minOf(m, n) {
     const [o, k] = this.half(m, n);
@@ -6078,9 +6162,15 @@ var Room = class {
     return k < 45 ? String(o + k + 1) : `${o + 45}+${k - 44}`;
   }
   snap(m) {
-    const s = m.sim, p = s.st, tot = p.pos[0] + p.pos[1];
-    m.stat = { poss: tot ? Math.round(100 * p.pos[0] / tot) : 50, shots: [...p.shots], on: [...p.on], xg: p.xg.map((x) => +x.toFixed(2)), pass: [0, 1].map((k) => p.pass[k] ? Math.round(100 * p.ok[k] / p.pass[k]) : 0), cor: [...p.cor], foul: [...p.foul] };
-    s.P.forEach((q) => m.en[q.id] = Math.round(q.en * 100));
+    m.stat = this.stats(m);
+  }
+  tired(m) {
+    m.sim.P.forEach((q) => m.en[q.id] = Math.round(q.en * 100));
+  }
+  stats(m) {
+    this.tired(m);
+    const p = m.sim.st, tot = p.pos[0] + p.pos[1];
+    return { poss: tot ? Math.round(100 * p.pos[0] / tot) : 50, shots: [...p.shots], on: [...p.on], xg: p.xg.map((x) => +x.toFixed(2)), pass: [0, 1].map((k) => p.pass[k] ? Math.round(100 * p.ok[k] / p.pass[k]) : 0), cor: [...p.cor], foul: [...p.foul] };
   }
   apply(m, e) {
     const x = { k: e.k, min: e.lab, s: e.s, sh: e.sh, as: e.as, how: e.how, gk: e.gk, v: e.v, inn: e.inn, out: e.out };
@@ -6102,7 +6192,6 @@ var Room = class {
     if (m.done) return;
     const s = m.sim;
     if (!m.busy) {
-      if (now < m.end - 1500) return;
       if (m.wi === 5 && !s.h2) {
         s.secondHalf();
         s.frames = [];
@@ -6111,7 +6200,8 @@ var Room = class {
       }
       this.win(m);
     }
-    for (let i = 0; i < 1500; i++) {
+    const left = Math.max(1, (m.end - LEAD - now) / 150), need = Math.max(60, Math.ceil((m.w.b - s.n) / left)), t0 = performance.now();
+    for (let i = 0; i < need + 400; i++) {
       s.step();
       while (m.seen < s.ev.length) {
         const e = s.ev[m.seen++];
@@ -6119,22 +6209,26 @@ var Room = class {
         if (e.k === "gol") m.ss[e.s]++;
         m.we.push(e);
       }
-      const min3 = this.minOf(m, s.n);
-      if (min3 !== m.lm) {
-        m.lm = min3;
-        this.bench(m, min3);
-        this.react(m, min3);
+      if (s.n % 60 === 0) {
+        const min3 = this.minOf(m, s.n);
+        if (min3 !== m.lm) {
+          m.lm = min3;
+          this.bench(m, min3);
+          this.react(m, min3);
+        }
+        if (i > 60 && performance.now() - t0 > 60) return;
       }
       if (s.n >= m.w.b && !s.shot && !s.goal) {
         m.busy = false;
         return this.build(m, now);
       }
+      if (i >= need) return;
     }
   }
   build(m, now) {
     const s = m.sim, w = m.w, base = this.len / 10, at = Math.max(now + 150, m.end);
     m.plan += (base + (w.last ? m.add * 0.9 : 0)) * 1e3;
-    const sec = Math.min(base * 1.4, Math.max(base * 0.6, (m.plan - at) / 1e3)), c = cut({ F: s.frames, events: m.we, sec, first: m.wi % 5 === 0, last: w.last, clk0: m.clkN ?? this.hs(m), lastF: m.lastF });
+    const sec = Math.min(base * 1.4, Math.max(base * 0.6, (m.plan - at) / 1e3)), c = cut({ F: s.frames, events: m.we, sec, first: m.wi % 5 === 0, last: w.last, clk0: m.clkN ?? this.hs(m), lastF: m.lastF, hist: m.hist ??= [] });
     const acts = [], by = /* @__PURE__ */ new Map();
     s.acts.forEach((a) => by.has(a[0]) ? by.get(a[0]).push(a) : by.set(a[0], [a]));
     let pv = -9;
@@ -6146,8 +6240,9 @@ var Room = class {
       if (x !== pv) for (let k = pv > 0 && x > pv && x - pv < 9 ? pv + 1 : x; k <= x; k++) (by.get(k) || []).forEach((a) => acts.push([i, a[1], a[2], a[3] ?? -1]));
       pv = x;
     });
-    const h = this.hs(m), sc = (N) => +((h ? 2700 : 0) + (N - h) / 10).toFixed(1);
+    const h = this.hs(m), sc = (N) => +((h ? 2700 : 0) + (N - h) * 60 / DK).toFixed(1);
     m.id = (m.id || 0) + 1;
+    m.old = m.clip;
     m.clip = { id: m.id, at, n: c.n, ids: s.P.map((p) => p.id), f: b64(c.buf), w: c.spd, acts, pts: c.pts.map((p) => [p[0], sc(p[1])]), key: c.key, h2: h ? 1 : 0, goal: c.H.filter((e) => e.k === "gol").map((e) => ({ n: c.show(e), p: e.pi })) };
     const E = [...m.carry, ...m.we.filter((e) => e.xg == null || weight(e) > 1.2)], Q = [];
     m.carry = [];
@@ -6167,10 +6262,7 @@ var Room = class {
         m.lab = l;
       } });
     }
-    const old = m.stat;
-    this.snap(m);
-    const st = m.stat;
-    m.stat = old;
+    const st = this.stats(m);
     m.end = at + c.n * 100;
     Q.push({ at: m.end - 600, f: () => {
       m.stat = st;
@@ -6185,7 +6277,7 @@ var Room = class {
         m.events.push({ k: ht ? "dv" : "ms", min: l });
       } });
       if (ht) {
-        m.end += 3500;
+        m.end += 2600;
         m.plan = m.end;
         Q.push({ at: m.end - 20, f: () => {
           m.st = "play";
@@ -6222,7 +6314,7 @@ var Room = class {
   botSub(t, m, k) {
     const x = t.tactic;
     let best = null, bs = 1.2;
-    this.snap(m);
+    this.tired(m);
     x.lineup.forEach((id, i2) => {
       if (!i2 || id == null || m.red.includes(id)) return;
       const cur = eff(P(id), x.slots[i2][0]) * (0.78 + 0.22 * m.en[id] / 100);
@@ -6270,7 +6362,7 @@ var Room = class {
         if (hum.length && hum.every((t) => t.ready)) this.startWeek(now);
       } else {
         let ch = false;
-        for (const m of this.live) {
+        for (const m of [...this.live].sort((a, b) => (a.busy ? 0 : 1) - (b.busy ? 0 : 1) || a.end - b.end)) {
           if (m.st !== "ft") this.run(m, now);
           if (m.ch) {
             m.ch = false;
@@ -6290,7 +6382,7 @@ var Room = class {
     }
   }
   liveView() {
-    return this.live && this.live.map(({ i, h, a, min: min3, sc, st, events, subs, off, red, en, stat, lab }) => ({ i, h, a, min: min3, sc, st, events, subs, off, red, en, stat, lab }));
+    return this.live && this.live.map(({ i, h, a, min: min3, sc, st, events, subs, off, red, en, stat, lab, hv }) => ({ i, h, a, min: min3, sc, st, events, subs, off, red, en, stat, lab, hv }));
   }
   view(now) {
     return {
