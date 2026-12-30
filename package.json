@@ -1,0 +1,19 @@
+{
+  "name": "draft-ligi",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "build": "esbuild src/client/main.js --bundle --minify --format=iife --loader:.woff2=dataurl --outfile=public/game.js && esbuild src/server.js --bundle --platform=node --format=esm --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\" --outfile=server.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "ws": "8.23.4",
+    "@fontsource-variable/sofia-sans": "6.0.0",
+    "@fontsource-variable/sofia-sans-extra-condensed": "6.0.0"
+  }
+}

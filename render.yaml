@@ -1,0 +1,8 @@
+services:
+  - type: web
+    name: draft-ligi
+    runtime: node
+    plan: free
+    buildCommand: echo hazir
+    startCommand: node server.mjs
+    healthCheckPath: /saglik
